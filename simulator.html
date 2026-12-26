@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Bathroom Light - Simulator</title>
+<style>
+  body { margin:0; font-family: system-ui, sans-serif; background:#0b0f17; color:#e6edf3; padding:20px; }
+  h1 { font-size:1.4rem; margin:4px 0 14px; }
+  .wrap { display:grid; grid-template-columns: minmax(0,1fr) 300px; gap:16px; max-width:1100px; margin:0 auto; }
+  @media (max-width: 860px) { .wrap { grid-template-columns: 1fr; } }
+  canvas { width:100%; height:auto; background:#141b28; border-radius:14px; border:1px solid #1f2a3c; }
+  .panel { background:#131a26; border:1px solid #1f2a3c; border-radius:14px; padding:14px; }
+  .panel h2 { font-size:1rem; margin:4px 0 10px; color:#8b98a9; }
+  button { background:#1b2536; color:#e6edf3; border:1px solid #2a3547; border-radius:8px; padding:9px 12px; margin:4px 4px 4px 0; cursor:pointer; font-size:.9rem; }
+  button:hover { border-color:#7c5cff; }
+  button.on { background:#3b2e7a; border-color:#7c5cff; }
+  button.hold { user-select:none; touch-action:none; }
+  label { display:block; font-size:.85rem; color:#8b98a9; margin:10px 0 4px; }
+  input[type=range] { width:100%; }
+  .status div { font-size:.9rem; margin:3px 0; }
+  .status b { color:#22d3ee; font-weight:600; }
+  #log { font-family: ui-monospace, Consolas, monospace; font-size:.78rem; color:#9fb0c6; max-height:230px; overflow:auto; white-space:pre-wrap; line-height:1.45; }
+  .note { font-size:.8rem; color:#6f7d91; margin-top:8px; }
+</style>
+</head>
+<body>
+<h1>Smart Bathroom Light - Simulator</h1>
+<div class="wrap">
+  <div>
+    <canvas id="c" width="900" height="420"></canvas>
+    <div class="panel" style="margin-top:12px">
+      <h2>Simulated sensors and inputs</h2>
+      <button id="btnDoor">Door: Closed</button>
+      <button id="btnMotion">Motion: Off</button>
+      <button id="btnShort">Button: short press</button>
+      <button id="btnLong" class="hold">Button: hold 2 s</button>
+      <button id="btnReset">Reset</button>
+      <label>Ambient light (LDR raw, 0-1023)</label>
+      <input id="ldr" type="range" min="0" max="1023" value="700">
+      <label>Simulation speed</label>
+      <select id="speed"><option value="1">1x</option><option value="5" selected>5x</option><option value="20">20x</option></select>
+    </div>
+  </div>
+  <div>
+    <div class="panel status">
+      <h2>Firmware state</h2>
+      <div>Look: <b id="sMode">-</b></div>
+      <div>Light: <b id="sOn">-</b></div>
+      <div>Bypass: <b id="sBypass">-</b></div>
+      <div>Occupancy lock: <b id="sLock">-</b></div>
+      <div>Ambient: <b id="sDay">-</b></div>
+      <div>Brightness: <b id="sFade">-</b></div>
+      <div>Sim time: <b id="sTime">-</b></div>
+    </div>
+    <div class="panel" style="margin-top:12px">
+      <h2>Event log</h2>
+      <div id="log"></div>
+    </div>
+    <p class="note">Logic mirrors <code>firmware/src/main.cpp</code>. Input debounce is omitted here because clicks are already clean. Assumptions are listed in the project README.</p>
+  </div>
+</div>
+
+<script>
+// ---- Constants: keep in sync with main.cpp ----
+const N = 20, FADE_MS = 1500, DOOR_OFF = 30000, LOCKED_OFF = 30000, GRACE = 10000, LOCK_MOTION_ONLY = false;
+const DAY_HI = 600, NIGHT_LO = 400, NIGHT_PCT = 30, BREATH = 8000, RAIN = 7000, HOLD = 2000, BLINK = 150;
+const MODE_NAMES = ['Daylight 6000K', 'Warm 2700K', 'Night Amber', 'Spa 4A', 'Rainbow 4B'];
+const COL_DAY = [255, 249, 253], COL_WARM = [255, 169, 87], COL_NIGHT = [255, 90, 0];
+const SPA_A = [90, 20, 200], SPA_B = [0, 120, 210];
+
+let S, LOG = [];
+function reset() {
+  S = { t:0, mode:0, on:false, bypass:false, locked:false, door:false, motion:false,
+        isDay:true, lastMotion:0, closedAt:-1e9, fade:0, ldr:700, lastLdr:-1e9,
+        pDown:false, pPress:0, longDone:false, blinkLeft:0, blinkOn:false, blinkNext:0 };
+  LOG = []; log('Reset');
+}
+function log(m) { LOG.unshift(`${(S.t/1000).toFixed(1).padStart(6)}s  ${m}`); if (LOG.length > 80) LOG.pop(); }
+
+// ---- Logic (mirrors main.cpp) ----
+function startAuto() { S.mode = S.isDay ? 0 : 2; S.on = true; }
+function lockOn() { S.locked = true; if (!S.on) startAuto(); }
+function onDoorOpened() {
+  if (S.bypass) return;
+  S.locked = false; S.lastMotion = S.t;
+  if (!S.on) startAuto();
+  log('Door opened -> fade ON');
+}
+function onDoorClosed() {
+  S.closedAt = S.t;
+  if (S.bypass) return;
+  if (S.on && !LOCK_MOTION_ONLY) { lockOn(); log('Door closed while ON -> occupancy LOCKED'); }
+}
+function occupancy() {
+  if (S.bypass) return;
+  if (S.motion) {
+    S.lastMotion = S.t;
+    if (S.door && !S.on) startAuto();
+    if (!S.door && !S.locked && (S.t - S.closedAt) <= GRACE) { lockOn(); log('Motion after close -> LOCKED'); }
+  }
+  const timeout = S.locked ? LOCKED_OFF : DOOR_OFF;
+  if (S.on && (S.t - S.lastMotion) > timeout) { S.on = false; S.locked = false; log('Room empty 30 s -> fade OFF'); }
+}
+function shortPress() {
+  if (!S.on) { S.on = true; log('Button: ON in ' + MODE_NAMES[S.mode]); }
+  else if (S.mode === 4) { S.on = false; S.mode = 0; log('Button: OFF'); }
+  else { S.mode++; log('Button: look -> ' + MODE_NAMES[S.mode]); }
+}
+function longPress() {
+  S.bypass = !S.bypass; S.locked = false;
+  if (S.bypass) S.on = true; else S.lastMotion = S.t;
+  S.blinkLeft = 4; S.blinkNext = S.t;
+  log('Long press -> bypass ' + (S.bypass ? 'ON' : 'OFF'));
+}
+
+function tri(t, period) { const p = t % period, h = period / 2; return (p < h ? p : period - p) / h * 255; }
+function lerp(a, b, t) { return a.map((v, i) => v + (b[i] - v) * t / 255); }
+function hsv(h) {
+  const r = Math.floor(h / 43), rem = (h - r * 43) * 6, q = 255 - rem, t = rem;
+  return [[255,t,0],[q,255,0],[0,255,t],[0,q,255],[t,0,255],[255,0,q]][Math.min(r,5)];
+}
+function colorFor(i) {
+  switch (S.mode) {
+    case 0: return COL_DAY;
+    case 1: return COL_WARM;
+    case 2: return COL_NIGHT;
+    case 3: { const t = tri(S.t, BREATH); const k = (60 + 195 * t / 255) / 255; return lerp(SPA_A, SPA_B, t).map(v => v * k); }
+    default: { const base = (S.t % RAIN) * 256 / RAIN; return hsv((base + i * 256 / N) % 256); }
+  }
+}
+
+function step(dt) {
+  S.t += dt;
+  if (S.t - S.lastLdr >= 500) {
+    S.lastLdr = S.t;
+    if (S.isDay && S.ldr < NIGHT_LO) S.isDay = false;
+    else if (!S.isDay && S.ldr > DAY_HI) S.isDay = true;
+  }
+  if (S.pDown && !S.longDone && S.t - S.pPress >= HOLD) { S.longDone = true; longPress(); }
+  occupancy();
+  if (S.blinkLeft > 0 && S.t >= S.blinkNext) { S.blinkOn = !S.blinkOn; S.blinkLeft--; S.blinkNext = S.t + BLINK; }
+  const rate = 255 * dt / FADE_MS;
+  S.fade = S.on ? Math.min(255, S.fade + rate) : Math.max(0, S.fade - rate);
+}
+
+// ---- Drawing ----
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const doorX = 60, doorTop = 70, doorBot = 350;
+function rgb(c, k) { return `rgb(${c.map(v => Math.round(Math.min(255, v * k))).join(',')})`; }
+
+function draw() {
+  const W = cv.width, H = cv.height;
+  ctx.fillStyle = '#141b28'; ctx.fillRect(0, 0, W, H);
+
+  // Ambient tint: room darkens at night
+  const amb = S.isDay ? 0.12 : 0.04;
+  ctx.fillStyle = `rgba(200,220,255,${amb})`; ctx.fillRect(0, 0, W, H);
+
+  // Door: swings open when S.door
+  ctx.fillStyle = '#2a3547';
+  ctx.fillRect(doorX, doorTop, 14, doorBot - doorTop);            // frame
+  ctx.strokeStyle = '#4a5a72'; ctx.lineWidth = 6;
+  ctx.beginPath();
+  if (S.door) { ctx.moveTo(doorX + 8, doorTop); ctx.lineTo(doorX + 110, doorTop - 30); ctx.lineTo(doorX + 110, doorBot - 30); }
+  else        { ctx.moveTo(doorX + 8, doorTop); ctx.lineTo(doorX + 8, doorBot); }
+  ctx.stroke();
+  ctx.fillStyle = S.door ? '#22d3ee' : '#8b98a9';
+  ctx.font = '14px system-ui'; ctx.fillText(S.door ? 'DOOR OPEN' : 'DOOR CLOSED', doorX - 10, doorBot + 22);
+
+  // Radar waves
+  if (S.motion) {
+    ctx.strokeStyle = 'rgba(34,211,238,0.5)'; ctx.lineWidth = 2;
+    for (let r = 0; r < 3; r++) {
+      const phase = ((S.t / 600) + r / 3) % 1;
+      ctx.beginPath(); ctx.arc(W - 80, 110, 20 + phase * 90, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+  ctx.fillStyle = '#8b98a9'; ctx.fillText('Radar', W - 96, 215);
+
+  // Strip
+  const stripY = 150, x0 = 170, x1 = W - 120, stepX = (x1 - x0) / (N - 1);
+  ctx.fillStyle = '#0a0e15'; ctx.fillRect(x0 - 24, stripY - 16, x1 - x0 + 48, 32);
+
+  const master = S.fade / 255;
+  const scaleMode = S.mode === 2 ? NIGHT_PCT / 100 : 1;
+  for (let i = 0; i < N; i++) {
+    let c = S.blinkLeft > 0 ? (S.blinkOn ? [160,160,160] : [0,0,0]) : colorFor(i);
+    const k = master * (S.blinkLeft > 0 ? 1 : scaleMode);
+    const x = x0 + i * stepX;
+    ctx.save();
+    ctx.shadowColor = rgb(c, k); ctx.shadowBlur = 26 * k;
+    ctx.fillStyle = rgb(c, k);
+    ctx.beginPath(); ctx.arc(x, stripY, 11, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  // Light wash on the room
+  if (master > 0.01) {
+    const g = ctx.createRadialGradient(W/2 + 40, stripY, 10, W/2 + 40, stripY, 420);
+    const base = S.mode === 2 ? COL_NIGHT : (S.mode === 1 ? COL_WARM : COL_DAY);
+    g.addColorStop(0, rgb(S.mode >= 3 ? [120,80,220] : base, 0.18 * master));
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  }
+
+  // Lock badge
+  if (S.locked) {
+    ctx.fillStyle = '#7c5cff'; ctx.font = 'bold 16px system-ui';
+    ctx.fillText('OCCUPANCY LOCKED', 20, 30);
+  }
+  if (S.bypass) {
+    ctx.fillStyle = '#f59e0b'; ctx.font = 'bold 16px system-ui';
+    ctx.fillText('BYPASS ON', 20, 54);
+  }
+}
+
+// ---- UI wiring ----
+const $ = id => document.getElementById(id);
+$('btnDoor').onclick = () => {
+  S.door = !S.door; $('btnDoor').textContent = 'Door: ' + (S.door ? 'Open' : 'Closed');
+  S.door ? onDoorOpened() : onDoorClosed();
+};
+$('btnMotion').onclick = () => {
+  S.motion = !S.motion; $('btnMotion').textContent = 'Motion: ' + (S.motion ? 'On' : 'Off');
+  $('btnMotion').classList.toggle('on', S.motion);
+};
+$('btnShort').onclick = shortPress;
+const lb = $('btnLong');
+lb.onpointerdown = () => { S.pDown = true; S.pPress = S.t; S.longDone = false; };
+lb.onpointerup = lb.onpointerleave = () => { if (S.pDown && !S.longDone) shortPress(); S.pDown = false; };
+$('btnReset').onclick = () => { reset(); $('btnDoor').textContent = 'Door: Closed'; $('btnMotion').textContent = 'Motion: Off'; $('btnMotion').classList.remove('on'); };
+$('ldr').oninput = e => S.ldr = +e.target.value;
+
+const MODE_LABEL = ['Daylight','Warm','Night Amber','Spa (4A)','Rainbow (4B)'];
+function updateStatus() {
+  $('sMode').textContent = MODE_LABEL[S.mode];
+  $('sOn').textContent = S.on ? 'ON' : 'OFF';
+  $('sBypass').textContent = S.bypass ? 'ON' : 'off';
+  $('sLock').textContent = S.locked ? 'LOCKED' : 'no';
+  $('sDay').textContent = S.isDay ? 'Day' : 'Night';
+  $('sFade').textContent = Math.round(S.fade / 255 * 100) + '%';
+  $('sTime').textContent = (S.t / 1000).toFixed(1) + ' s';
+  $('log').textContent = LOG.join('\n');
+}
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(100, now - last) * Number($('speed').value);
+  last = now;
+  step(dt);
+  draw();
+  updateStatus();
+  requestAnimationFrame(frame);
+}
+reset();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

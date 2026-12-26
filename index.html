@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Bathroom Light | CH32V006 + WS2811</title>
+<style>
+  :root { --bg:#0b0f17; --card:#131a26; --text:#e6edf3; --muted:#8b98a9; --accent:#7c5cff; --accent2:#22d3ee; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--text); line-height:1.6; }
+  header.hero { padding:72px 24px 48px; text-align:center; background: radial-gradient(900px 400px at 50% -10%, #1f1645, transparent); }
+  h1 { font-size: clamp(2rem, 5vw, 3.2rem); margin:0 0 12px; }
+  .sub { color:var(--muted); max-width:640px; margin:0 auto 28px; }
+  .strip { display:flex; justify-content:center; gap:6px; margin:24px auto 8px; flex-wrap:wrap; max-width:720px; }
+  .strip span { width:22px; height:22px; border-radius:50%; display:block; box-shadow:0 0 18px currentColor; animation: breathe 6s ease-in-out infinite; }
+  .strip span:nth-child(2n) { animation-delay: -2s; }
+  .strip span:nth-child(3n) { animation-delay: -4s; }
+  @keyframes breathe { 0%,100%{ opacity:.35; } 50%{ opacity:1; } }
+  .btns { display:flex; gap:12px; justify-content:center; flex-wrap:wrap; margin-top:24px; }
+  .btn { display:inline-block; padding:12px 22px; border-radius:10px; text-decoration:none; color:#fff; font-weight:600; background:linear-gradient(135deg,var(--accent),var(--accent2)); }
+  .btn.ghost { background:transparent; border:1px solid #2a3547; color:var(--text); }
+  section { max-width:980px; margin:0 auto; padding:40px 24px; }
+  h2 { font-size:1.6rem; margin:0 0 16px; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(220px,1fr)); gap:16px; }
+  .card { background:var(--card); border:1px solid #1f2a3c; border-radius:14px; padding:20px; }
+  .card h3 { margin:0 0 8px; font-size:1.05rem; }
+  .card p { margin:0; color:var(--muted); font-size:.95rem; }
+  .modes .dot { width:14px; height:14px; border-radius:50%; display:inline-block; margin-right:8px; vertical-align:middle; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+  pre { background:#0a0e15; border:1px solid #1f2a3c; border-radius:12px; padding:16px; overflow:auto; font-size:.88rem; color:#c9d4e3; }
+  table { width:100%; border-collapse:collapse; font-size:.95rem; }
+  th, td { text-align:left; padding:10px 12px; border-bottom:1px solid #1f2a3c; }
+  th { color:var(--muted); font-weight:600; }
+  footer { text-align:center; color:var(--muted); padding:40px 24px; font-size:.9rem; }
+  a { color: var(--accent2); }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <h1>Smart Bathroom Light</h1>
+  <p class="sub">A presence-aware, daylight-smart LED light for the bathroom. A WCH CH32V006 reads a door reed switch, a microwave radar and an LDR, and drives a 12&nbsp;V WS2811 strip with smooth fades and five lighting looks.</p>
+  <div class="strip" id="preview" aria-hidden="true"></div>
+  <div class="btns">
+    <a class="btn" href="simulator.html">Try the simulator</a>
+    <a class="btn ghost" href="https://github.com/YOUR-USER/smart-bathroom-light">View source on GitHub</a>
+  </div>
+</header>
+
+<section>
+  <h2>How it behaves</h2>
+  <div class="grid">
+    <div class="card"><h3>Opens the door, light fades on</h3><p>Opening the door or detecting motion with the door open fades the light on in Day or Amber, depending on ambient light.</p></div>
+    <div class="card"><h3>Wasp-in-a-box lock</h3><p>Closing the door with the light on locks occupancy ON. It stays on until the door opens again, so a quiet person is never plunged into darkness.</p></div>
+    <div class="card"><h3>Smart timeout</h3><p>With the door open and no motion for 30 seconds, the light fades out smoothly over 1.5 seconds.</p></div>
+    <div class="card"><h3>Day / night aware</h3><p>An LDR with hysteresis chooses bright daylight during the day and a dim amber glow at night.</p></div>
+    <div class="card"><h3>Manual bypass</h3><p>A 2-second long press ignores all sensors and keeps your chosen look on. The strip blinks twice to confirm.</p></div>
+    <div class="card"><h3>Non-blocking firmware</h3><p>Everything runs on millisecond timers. No delay() calls in the loop. Button presses and sensor events are always responsive.</p></div>
+  </div>
+</section>
+
+<section class="modes">
+  <h2>Five looks</h2>
+  <div class="grid">
+    <div class="card"><h3><span class="dot" style="background:#fff9fd"></span>Mode 1 - Daylight</h3><p>Crisp cool white, about 6000 K.</p></div>
+    <div class="card"><h3><span class="dot" style="background:#ffa957"></span>Mode 2 - Warm</h3><p>Cozy warm white, about 2700 K.</p></div>
+    <div class="card"><h3><span class="dot" style="background:#ff5a00"></span>Mode 3 - Night Amber</h3><p>Soft amber at about 30 % brightness to protect night vision.</p></div>
+    <div class="card"><h3><span class="dot" style="background:linear-gradient(90deg,#5a14c8,#0078d2)"></span>Mode 4A - Spa</h3><p>Purple-to-blue slow breathing glow.</p></div>
+    <div class="card"><h3><span class="dot" style="background:linear-gradient(90deg,red,orange,yellow,lime,cyan,blue,violet)"></span>Mode 4B - Rainbow</h3><p>Smooth hue cycle that flows along the strip.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>Hardware</h2>
+  <table>
+    <tr><th>Function</th><th>Part</th><th>MCU pin</th></tr>
+    <tr><td>Controller</td><td>WCH CH32V006</td><td>-</td></tr>
+    <tr><td>LED output</td><td>12 V WS2811 strip (20 ICs)</td><td>PC6 (via level shifter)</td></tr>
+    <tr><td>Presence</td><td>RCWL-0516 microwave radar</td><td>PC5</td></tr>
+    <tr><td>Door</td><td>Magnetic reed switch</td><td>PC4 (pull-up)</td></tr>
+    <tr><td>Button</td><td>Momentary push button</td><td>PC7 (pull-up)</td></tr>
+    <tr><td>Ambient light</td><td>LDR voltage divider</td><td>PA2 (ADC)</td></tr>
+    <tr><td>Programmer</td><td>WCH-LinkE</td><td>PD1 (SWIO)</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>Quick start</h2>
+  <pre><code>git clone https://github.com/YOUR-USER/smart-bathroom-light
+cd smart-bathroom-light/firmware
+pio run                 # build
+pio run -t upload       # flash via WCH-LinkE (wlink on PATH)</code></pre>
+  <p style="color:var(--muted)">Set <code>NUM_ICS</code>, <code>COLOR_ORDER</code> and the timeouts at the top of <code>src/main.cpp</code>. Full wiring notes are in the repository README and the project blog post.</p>
+</section>
+
+<footer>
+  Built with PlatformIO and the Arduino framework. Hobby project, not a certified lighting product.
+</footer>
+
+<script>
+  // Decorative live preview strip (CSS does the animation)
+  const preview = document.getElementById('preview');
+  const palette = ['#fff9fd','#ffa957','#ff5a00','#5a14c8','#0078d2','#22d3ee','#7c5cff','#ff3dbb'];
+  for (let i = 0; i < 20; i++) {
+    const s = document.createElement('span');
+    s.style.color = palette[i % palette.length];
+    s.style.background = palette[i % palette.length];
+    preview.appendChild(s);
+  }
+</script>
+</body>
+</html>
